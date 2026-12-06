@@ -164,6 +164,9 @@ def test_server_config_inherits_and_base_visual_runs():
     config = load_config(path, "baseline")
     assert config["teacher"]["backend"] == "llava"
     assert config["distill"]["axis"] == -1
+    assert config["vision"]["encoder_factory"] == "dima.adapters.vad:make_encoder"
+    # Exercise the inherited-width scaffold without loading the optional CUDA detector.
+    config["vision"].update(encoder_factory=None, planner_factory=None, image_size=16)
     model = DiMA(config)
     images = synthetic_batch(config["vision"], 1, 4).images
     assert model.visual(images).shape == (1, 6, 2)

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
+from torch.utils.checkpoint import checkpoint
 
 from .vision import encoder_layer
 
@@ -90,6 +91,7 @@ class LocalLanguage(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.width = config["width"]
+        self.gradient_checkpointing = config.get("gradient_checkpointing", False)
         self.tokenizer = ByteTokenizer()
         self.embed = nn.Embedding(259, self.width)
         self.position = nn.Embedding(config["max_tokens"], self.width)
@@ -113,7 +115,11 @@ class LocalLanguage(nn.Module):
             (torch.zeros_like(prefix[..., 0], dtype=torch.bool), ~text.valid), dim=1
         )
         for i, layer in enumerate(self.layers):
-            hidden = layer(hidden, src_mask=mask, src_key_padding_mask=padding)
+            if self.training and self.gradient_checkpointing:
+                hidden = checkpoint(layer, hidden, src_mask=mask, src_key_padding_mask=padding,
+                                    use_reentrant=False)
+            else:
+                hidden = layer(hidden, src_mask=mask, src_key_padding_mask=padding)
             if i == len(self.layers) - 2:
                 penultimate = hidden
         # Include the last prefix token to predict the first text token.
@@ -128,22 +134,43 @@ class LlavaLanguage(nn.Module):
         super().__init__()
         try:
             from accelerate import init_empty_weights
-            from peft import LoraConfig, TaskType, get_peft_model
-            from transformers import AutoModelForCausalLM, AutoTokenizer, LlavaForConditionalGeneration
+            from peft import LoraConfig, TaskType, get_peft_model, prepare_model_for_kbit_training
+            from transformers import (AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig,
+                                      LlavaForConditionalGeneration)
         except ImportError as exc:
             raise RuntimeError("Install the optional server dependencies with python -m pip install -e '.[server]'") from exc
 
         model_id = config["model_id"]
         self.tokenizer = AutoTokenizer.from_pretrained(model_id)
-        model = LlavaForConditionalGeneration.from_pretrained(
-            model_id, dtype=getattr(torch, config["dtype"]), low_cpu_mem_usage=True,
-        )
+        dtype = getattr(torch, config["dtype"])
+        options = {"dtype": dtype, "low_cpu_mem_usage": True}
+        qlora = config.get("qlora", {})
+        quantized = qlora.get("enabled", False)
+        if quantized:
+            if torch.device(config.get("device", "cuda")).type != "cuda" or not torch.cuda.is_available():
+                raise RuntimeError("4-bit QLoRA requires CUDA and pip install -e '.[server,qlora]'")
+            try:
+                import bitsandbytes  # noqa: F401
+            except (ImportError, OSError, RuntimeError) as exc:
+                raise RuntimeError("4-bit QLoRA requires a working bitsandbytes CUDA installation") from exc
+            options["quantization_config"] = BitsAndBytesConfig(
+                load_in_4bit=True, bnb_4bit_quant_type=qlora.get("quant_type", "nf4"),
+                bnb_4bit_use_double_quant=qlora.get("double_quant", True),
+                bnb_4bit_compute_dtype=getattr(torch, qlora.get("compute_dtype", config["dtype"])),
+            )
+            options["device_map"] = {"": torch.cuda.current_device()}
+        model = LlavaForConditionalGeneration.from_pretrained(model_id, **options)
         text_config = model.config.text_config
         with init_empty_weights():
             decoder = AutoModelForCausalLM.from_config(text_config)
         decoder.model = model.model.language_model
         decoder.lm_head = model.lm_head
         del model
+        if quantized:
+            decoder.is_loaded_in_4bit = True
+            decoder = prepare_model_for_kbit_training(decoder, use_gradient_checkpointing=False)
+        if config.get("gradient_checkpointing", False):
+            decoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         lora = config["lora"]
         self.width = text_config.hidden_size
         self.decoder = get_peft_model(decoder, LoraConfig(

@@ -1,23 +1,49 @@
-# Inherits ablation switches, loss and surrogate assumptions from the Tiny config.
 extends: vad_tiny_local.yaml
 vision:
   variant: vad_base
-  encoder_factory: null # Set to your VAD/UniAD adapter for real calibrated BEV.
+  encoder_factory: dima.adapters.vad:make_encoder
+  planner_factory: dima.adapters.vad:make_planner
+  vad_repo: third_party/VAD
   width: 256
   heads: 8
-  planner_layers: 4
-  image_size: 64 # Synthetic input size used by the smoke data factory.
-  bev_grid: [16, 16]
-  agents: 32
-  map_tokens: 24
+  time_frames: 4
+  image_size: [720, 1280]
+  bev_grid: [16, 16] # Official 200 x 200 BEV pooled for the teacher only.
+  agents: 64
+  map_tokens: 100
 teacher:
   backend: llava
+  dtype: bfloat16
   qformer_queries: {B: 64, E: 1, A: 8, M: 8}
+  qlora:
+    enabled: false
+    quant_type: nf4
+    double_quant: true
+    compute_dtype: bfloat16
+data:
+  backend: nuscenes
+  root: data/nuscenes
+  version: v1.0-trainval
+  train_split: train
+  eval_split: full_val
+  drivelm: null
+  qa_cache: null
+  can_bus_root: null
+  include_ego_status: false
+  route_from_future: true # Official VAD benchmark command from the annotated route.
 train:
   device: cuda
-  batch_size: 1 # Assumed server microbatch; tune for GPU and precision.
-  phase1_steps: 4 # Smoke defaults. Paper used 60 + 30 epochs on real data.
-  phase2_steps: 4
+  batch_size: 1
+  phase1_steps: null
+  phase2_steps: null
+  phase1_epochs: 60
+  phase2_epochs: 30
+  phase1_checkpoint: null
   phase1_lr: 0.0002
-  phase2_lr: 0.0002 # Both learning rates and weight decay follow Appendix C.1.
+  phase2_lr: 0.0002
   scheduler: cosine
+  min_lr: 0.0
+  precision: bf16
+  gradient_accumulation_steps: 8
+  gradient_checkpointing: true
+  allow_tf32: true

@@ -34,6 +34,9 @@ def future_bev_targets(encoder, frames, metadata=None):
     if metadata is not None:
         if len(metadata) != horizons:
             raise ValueError("Provide one metadata batch per future window")
+        if hasattr(encoder, "encode_bev"):
+            return torch.stack([encoder.encode_bev(frames[:, i], metadata=item)
+                                for i, item in enumerate(metadata)], dim=1)
         return torch.stack([encode_scene(encoder, frames[:, i], item).B
                             for i, item in enumerate(metadata)], dim=1)
     scene = encoder(frames.reshape(batch * horizons, history, cameras, channels, height, width))

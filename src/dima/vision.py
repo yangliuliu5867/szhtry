@@ -15,6 +15,7 @@ class BEAM:
     A: Tensor  # [batch, agents, width]
     M: Tensor  # [batch, map tokens, width]
     agent_valid: Tensor | None = None  # [batch, agents], True for usable tokens
+    native: object = None  # Optional adapter-owned planning features.
 
 
 class SceneEncoder(Protocol):
@@ -65,7 +66,7 @@ class TinySceneEncoder(nn.Module):
         self.map = QueryPool(config["map_tokens"], width, heads)
         self.ego = QueryPool(1, width, heads)
 
-    def forward(self, images):
+    def forward(self, images, *, metadata=None):
         batch, frames, cameras, channels, _, _ = images.shape
         if not 1 <= frames <= self.time_frames or cameras != self.cameras or channels != 3:
             raise ValueError("Expected [batch, history<=time_frames, cameras, 3, H, W]")
@@ -99,6 +100,7 @@ class PlanningOutput:
     penultimate_ego: Tensor
     agent_trajectories: Tensor
     map_points: Tensor
+    agent_centers: Tensor | None = None
 
 
 class PlanningTransformer(nn.Module):
@@ -142,6 +144,8 @@ class VisualPlanner(nn.Module):
             raise ValueError(f"Unsupported planner variant: {config['variant']}")
         self.encoder = _component(config, "encoder_factory", TinySceneEncoder)
         self.planner = _component(config, "planner_factory", PlanningTransformer)
+        if hasattr(self.planner, "bind_encoder"):
+            self.planner.bind_encoder(self.encoder)
 
     def forward(self, images, *, metadata=None):
         return self.planner(encode_scene(self.encoder, images, metadata)).trajectory

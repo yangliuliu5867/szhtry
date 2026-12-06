@@ -1,0 +1,16 @@
+extends: vad_base_server.yaml
+vision:
+  variant: vad_tiny
+  time_frames: 3
+  image_size: [360, 640]
+  bev_grid: [12, 12] # Official 100 x 100 BEV pooled for the teacher only.
+  agents: 32
+teacher:
+  qformer_queries: {B: 32, E: 1, A: 8, M: 8}
+  qlora:
+    enabled: true
+train:
+  batch_size: 1
+  gradient_accumulation_steps: 8
+  precision: bf16
+  gradient_checkpointing: true

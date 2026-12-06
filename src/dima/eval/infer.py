@@ -4,22 +4,21 @@ import argparse
 import json
 from pathlib import Path
 
-import numpy as np
 import torch
 
-from ..synthetic import synthetic_batch
+from ..config import load_config
 from ..vision import VisualPlanner
-from .metrics import evaluate, trajectory_yaw
+from .dataset import evaluate_visual
 
 
-def load_visual_checkpoint(path, device="cpu"):
+def load_visual_checkpoint(path, device="cpu", *, full_config=False):
     # Lazy CPU mapping leaves teacher tensor storage unread during visual cold start.
     payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
     if payload["format"] != 1:
         raise ValueError(f"Unsupported checkpoint format: {payload['format']}")
     visual = VisualPlanner(payload["vision_config"])
     visual.load_state_dict(payload["visual"], strict=True)
-    return visual.to(device).eval(), payload["vision_config"]
+    return visual.to(device).eval(), payload["config"] if full_config else payload["vision_config"]
 
 
 @torch.inference_mode()
@@ -32,30 +31,22 @@ def main(argv=None):
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
     parser.add_argument("--images", type=Path, help="Optional saved [B,T,V,3,H,W] image tensor")
+    parser.add_argument("--config", type=Path, help="Override dataset and evaluation settings")
+    parser.add_argument("--max-samples", type=int)
     args = parser.parse_args(argv)
     if args.device == "cpu":
         torch.set_num_threads(1)
-    visual, config = load_visual_checkpoint(args.checkpoint, args.device)
+    visual, config = load_visual_checkpoint(args.checkpoint, args.device, full_config=True)
+    if args.config:
+        override = load_config(args.config)
+        config.update(data=override.get("data", {}), train=override["train"])
     if args.images:
         images = torch.load(args.images, map_location=args.device, weights_only=True)
         print(json.dumps({"device": args.device, "teacher_loaded": False,
                           "waypoints_xy_m": predict(visual, images).cpu().tolist()}, indent=2))
         return
-    batch = synthetic_batch(config, batch=4, seed=71, device=args.device)
-    prediction = predict(visual, batch.images).cpu().numpy()
-    target = batch.ego.cpu().numpy()
-    actors = batch.agents.cpu().numpy()
-    sizes = np.broadcast_to([4.1, 1.8], actors.shape)
-    yaw = trajectory_yaw((actors - actors[:, :, :1]).reshape(-1, config["waypoints"], 2))
-    boxes = np.concatenate((actors, sizes, yaw.reshape(*actors.shape[:-1], 1)), axis=-1)
-    boxes = boxes.transpose(0, 2, 1, 3)
-    metrics = {
-        protocol: evaluate(prediction, target, boxes, protocol=protocol,
-                           valid=batch.ego_valid.cpu().numpy(),
-                           obstacle_valid=batch.agent_valid.cpu().numpy().transpose(0, 2, 1))
-        for protocol in ("standardized", "vad")
-    }
-    print(json.dumps({"device": args.device, "shape": list(prediction.shape),
+    count, metrics = evaluate_visual(visual, config, device=args.device, max_samples=args.max_samples)
+    print(json.dumps({"device": args.device, "shape": [count, config["vision"]["waypoints"], 2],
                       "teacher_loaded": False, "metrics": metrics}, indent=2))
 
 

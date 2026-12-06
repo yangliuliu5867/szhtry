@@ -21,8 +21,13 @@ def masked_l1(prediction, target, valid):
     return torch.where(valid, error, 0).sum() / valid.sum().clamp_min(1)
 
 
-def collision_penalty(ego, agents, valid, clearance):
+def collision_penalty(ego, agents, valid, clearance, sample_valid=None):
     """Soft per-waypoint clearance against the closest active edited agent."""
     distance = torch.linalg.vector_norm(ego[:, None] - agents, dim=-1)
     penetration = (clearance - distance).clamp_min(0)
-    return torch.where(valid, penetration.square(), 0).amax(dim=1).mean()
+    worst = torch.where(valid, penetration.square(), 0).amax(dim=1)
+    if sample_valid is None:
+        return worst.mean()
+    return torch.where(sample_valid[:, None], worst, 0).sum() / (
+        sample_valid.sum().clamp_min(1) * worst.size(1)
+    )

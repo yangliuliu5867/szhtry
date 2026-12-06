@@ -12,7 +12,7 @@ from .vision import BEAM
 @dataclass
 class TrainingBatch:
     images: Tensor  # [batch, history, cameras, 3, height, width]
-    future_images: Tensor  # [batch, 2, history, cameras, 3, height, width]
+    future_images: Tensor | None  # [batch, 2, history, cameras, 3, height, width]
     ego: Tensor
     ego_valid: Tensor
     agents: Tensor
@@ -23,6 +23,9 @@ class TrainingBatch:
     edit_qa: list[tuple[str, str]]
     scene_metadata: object = None
     future_metadata: tuple[object, object] | None = None
+    agent_centers: Tensor | None = None
+    edit_valid: Tensor | None = None
+    map_valid: Tensor | None = None
 
 
 def synthetic_beam(config, batch=2, seed=0):

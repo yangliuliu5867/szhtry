@@ -5,13 +5,15 @@ build-backend = "hatchling.build"
 [project]
 name = "dima"
 version = "0.1.0"
-description = "DiMA synthetic reproduction and training interfaces"
+description = "DiMA reproduction and training interfaces"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
-dependencies = ["torch>=2.6,<3", "PyYAML>=6,<7", "numpy>=1.26,<3"]
+dependencies = ["torch>=2.6,<3", "PyYAML>=6,<7", "numpy>=1.26,<3", "Pillow>=10,<13"]
 
 [project.optional-dependencies]
 server = ["transformers>=4.57,<5", "peft>=0.15,<0.19", "accelerate>=1,<2", "sentencepiece>=0.2,<1"]
+qlora = ["bitsandbytes>=0.45,<1; platform_system == 'Linux'"]
+nuscenes = ["nuscenes-devkit>=1.2,<2"]
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]
@@ -19,6 +21,7 @@ dev = ["pytest>=8,<10"]
 [project.scripts]
 dima-train = "dima.train:main"
 dima-infer = "dima.eval.infer:main"
+dima-ablation = "dima.ablation:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

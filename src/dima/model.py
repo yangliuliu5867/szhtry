@@ -13,8 +13,32 @@ from .surrogates import apply_scene_edit, decoder, future_bev_targets, mask_bev
 from .vision import VisualPlanner, encode_scene
 
 
-def qa_loss(output, text):
-    return F.cross_entropy(output.answer_logits.flatten(0, 1).float(), text.labels.flatten())
+def qa_loss(output, text, valid=None):
+    logits = output.answer_logits.flatten(0, 1).float()
+    labels = text.labels if valid is None else text.labels.masked_fill(~valid[:, None], -100)
+    return F.cross_entropy(logits, labels.flatten(), reduction="sum") / labels.ne(-100).sum().clamp_min(1)
+
+
+def align_agent_targets(plan, batch):
+    """Match current VAD proposals to real actor tracks using mutual nearest centers."""
+    if plan.agent_centers is None or batch.agent_centers is None:
+        return batch
+    with torch.no_grad():
+        distances = torch.cdist(plan.agent_centers.float(), batch.agent_centers.float())
+        distances = distances.masked_fill(~batch.agent_valid.any(-1)[:, None], torch.inf)
+        distance, index = distances.min(dim=-1)
+        nearest_proposal = distances.argmin(dim=1).gather(1, index)
+        slots = torch.arange(index.size(1), device=index.device)[None]
+        matched = (distance <= 4) & (nearest_proposal == slots)
+        batch_index = torch.arange(len(index), device=index.device)[:, None]
+        edit_matches = (index == batch.edit.index[:, None]) & matched
+        edit_index = edit_matches.long().argmax(-1)
+        edit_valid = batch.edit_valid
+        if edit_valid is not None:
+            edit_valid = edit_valid & (batch.edit.add | edit_matches.any(-1))
+    return replace(batch, agents=batch.agents[batch_index, index],
+                   agent_valid=batch.agent_valid[batch_index, index] & matched[..., None],
+                   edit=replace(batch.edit, index=edit_index), edit_valid=edit_valid)
 
 
 class TeacherBranch(nn.Module):
@@ -25,7 +49,8 @@ class TeacherBranch(nn.Module):
         self.surrogate = config["surrogate"]
         vision, language = config["vision"], config["teacher"]
         width, waypoints = vision["width"], vision["waypoints"]
-        self.language = make_language(language)
+        self.language = make_language({**language, "device": config["train"]["device"],
+                                       "gradient_checkpointing": config["train"].get("gradient_checkpointing", False)})
         llm_width = self.language.width
         self.projectors = nn.ModuleDict({
             key: QFormer(width, llm_width, count, vision["heads"], language["qformer_layers"])
@@ -84,12 +109,16 @@ class TeacherBranch(nn.Module):
         valid = edited.agent_valid.unsqueeze(-1)
         pooled = torch.where(valid, slots, 0).sum(1) / valid.sum(1).clamp_min(1)
         trajectory = self.edit_head(pooled).unflatten(-1, (self.waypoints, 2))
+        valid_ego = batch.ego_valid
+        if batch.edit_valid is not None:
+            valid_ego = valid_ego & batch.edit_valid[:, None]
         return {
-            "edit_vqa": qa_loss(output, text),
-            "edit_plan": masked_l1(trajectory, edit.trajectory, batch.ego_valid),
+            "edit_vqa": qa_loss(output, text, batch.edit_valid),
+            "edit_plan": masked_l1(trajectory, edit.trajectory, valid_ego),
             "edit_collision": collision_penalty(
-                trajectory, agents, active & batch.ego_valid[:, None],
+                trajectory, agents, active & valid_ego[:, None],
                 self.surrogate["collision_clearance_m"],
+                sample_valid=batch.edit_valid,
             ),
         }
 
@@ -136,17 +165,22 @@ class TeacherBranch(nn.Module):
 class DiMA(nn.Module):
     def __init__(self, config, visual=None):
         super().__init__()
-        self.visual = VisualPlanner(config["vision"]) if visual is None else visual
+        self.visual = VisualPlanner({
+            **config["vision"], "gradient_checkpointing": config["train"].get("gradient_checkpointing", False),
+        }) if visual is None else visual
         self.weights = config["weights"]
         self.teacher = TeacherBranch(config) if any(config["ablation"].values()) else None
 
     def forward(self, batch, *, joint=True):
         scene = encode_scene(self.visual.encoder, batch.images, batch.scene_metadata)
         plan = self.visual.planner(scene)
+        batch = align_agent_targets(plan, batch)
+        map_loss = (F.l1_loss(plan.map_points, batch.map_points) if batch.map_valid is None else
+                    masked_l1(plan.map_points, batch.map_points, batch.map_valid))
         losses = {
             "plan": masked_l1(plan.trajectory, batch.ego, batch.ego_valid),
             "agents": masked_l1(plan.agent_trajectories, batch.agents, batch.agent_valid),
-            "map": F.l1_loss(plan.map_points, batch.map_points),
+            "map": map_loss,
         }
         if joint and self.teacher is not None:
             losses.update(self.teacher(scene, plan, batch, self.visual.encoder))

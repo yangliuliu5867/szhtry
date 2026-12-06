@@ -50,5 +50,11 @@ train: # Local smoke settings; batch size, rates and seed are assumptions.
   phase2_lr: 0.001
   weight_decay: 0.01
   scheduler: constant # Local smoke assumption. The paper uses cosine annealing.
+  precision: fp32
+  gradient_accumulation_steps: 1
+  gradient_checkpointing: false
   seed: 17
   device: cpu
+
+data:
+  backend: synthetic
