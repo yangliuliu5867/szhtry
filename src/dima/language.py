@@ -131,7 +131,7 @@ class LlavaLanguage(nn.Module):
             from peft import LoraConfig, TaskType, get_peft_model
             from transformers import AutoModelForCausalLM, AutoTokenizer, LlavaForConditionalGeneration
         except ImportError as exc:
-            raise RuntimeError("Install the optional server dependencies with uv sync --extra server") from exc
+            raise RuntimeError("Install the optional server dependencies with python -m pip install -e '.[server]'") from exc
 
         model_id = config["model_id"]
         self.tokenizer = AutoTokenizer.from_pretrained(model_id)
