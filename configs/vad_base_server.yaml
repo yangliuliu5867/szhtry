@@ -1,0 +1,23 @@
+# Inherits ablation switches, loss and surrogate assumptions from the Tiny config.
+extends: vad_tiny_local.yaml
+vision:
+  variant: vad_base
+  encoder_factory: null # Set to your VAD/UniAD adapter for real calibrated BEV.
+  width: 256
+  heads: 8
+  planner_layers: 4
+  image_size: 64 # Synthetic input size used by the smoke data factory.
+  bev_grid: [16, 16]
+  agents: 32
+  map_tokens: 24
+teacher:
+  backend: llava
+  qformer_queries: {B: 64, E: 1, A: 8, M: 8}
+train:
+  device: cuda
+  batch_size: 1 # Assumed server microbatch; tune for GPU and precision.
+  phase1_steps: 4 # Smoke defaults. Paper used 60 + 30 epochs on real data.
+  phase2_steps: 4
+  phase1_lr: 0.0002
+  phase2_lr: 0.0002 # Both learning rates and weight decay follow Appendix C.1.
+  scheduler: cosine

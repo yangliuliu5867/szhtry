@@ -1,0 +1,54 @@
+vision:
+  variant: vad_tiny
+  encoder_factory: null # Optional module:function returning a BEAM encoder.
+  planner_factory: null # Optional module:function returning a PlanningOutput head.
+  width: 32
+  heads: 4
+  planner_layers: 3
+  time_frames: 2
+  cameras: 6
+  image_size: 16
+  bev_grid: [4, 4]
+  agents: 6
+  map_tokens: 4
+  waypoints: 6 # Absolute ego-frame xy at 0.5 s intervals.
+
+teacher:
+  backend: local
+  width: 48
+  heads: 4
+  layers: 3
+  max_tokens: 128
+  qformer_queries: {B: 8, E: 1, A: 3, M: 2}
+  qformer_layers: 2
+  model_id: llava-hf/llava-1.5-7b-hf
+  dtype: bfloat16
+  lora: # Assumed LoRA dimensions and target layers.
+    rank: 8
+    alpha: 16
+    dropout: 0.05
+    target_modules: [q_proj, v_proj]
+
+# Independent switches; turn all off for the baseline.
+ablation: {vqa: true, distill: true, recon: true, future: true, scene_edit: true}
+# Loss scales are implementation assumptions.
+weights: {plan: 1.0, agents: 0.5, map: 0.25, vqa: 0.2, teacher_plan: 0.5, teacher_agents: 0.25, distill: 0.5, recon: 0.5, future: 0.5, edit_vqa: 0.2, edit_plan: 0.5, edit_collision: 0.5}
+distill: # Assumptions: feature-axis distribution, stop KL gradient into teacher.
+  temperature: 2.0
+  axis: -1
+  detach_teacher: true
+surrogate:
+  mask_ratio: [0.2, 0.4]
+  detach_bev_targets: true # Assumed feature target stop-gradient.
+  collision_clearance_m: 1.5 # Assumed differentiable circle clearance.
+
+train: # Local smoke settings; batch size, rates and seed are assumptions.
+  batch_size: 2
+  phase1_steps: 4
+  phase2_steps: 4
+  phase1_lr: 0.002
+  phase2_lr: 0.001
+  weight_decay: 0.01
+  scheduler: constant # Local smoke assumption. The paper uses cosine annealing.
+  seed: 17
+  device: cpu
