@@ -52,6 +52,10 @@ class TeacherBranch(nn.Module):
         self.language = make_language({**language, "device": config["train"]["device"],
                                        "gradient_checkpointing": config["train"].get("gradient_checkpointing", False)})
         llm_width = self.language.width
+        self.qa_max_length = 512
+        if language["backend"] == "local":
+            self.qa_max_length = min(self.qa_max_length, language["max_tokens"] -
+                                     sum(language["qformer_queries"].values()))
         self.projectors = nn.ModuleDict({
             key: QFormer(width, llm_width, count, vision["heads"], language["qformer_layers"])
             for key, count in language["qformer_queries"].items()
@@ -102,7 +106,7 @@ class TeacherBranch(nn.Module):
         edited, agents, active = apply_scene_edit(scene, edit, token, batch.agents, batch.agent_valid)
         tokens = self.project(edited)
         prefix = torch.cat((tokens["B"], tokens["M"], tokens["E"], tokens["A"]), dim=1)
-        text = tokenize_qa(batch.edit_qa, self.language.tokenizer, prefix.device)
+        text = tokenize_qa(batch.edit_qa, self.language.tokenizer, prefix.device, max_length=self.qa_max_length)
         output = self.language(prefix, text)
         hidden = output.penultimate[:, prefix.size(1) - tokens["A"].size(1):prefix.size(1)]
         slots = upsample_tokens(hidden, edited.A.size(1))
@@ -130,7 +134,7 @@ class TeacherBranch(nn.Module):
             prefix = torch.cat((tokens["B"], tokens["M"], tokens["A"], tokens["E"]), dim=1)
             text = None
             if self.tasks["vqa"]:
-                text = tokenize_qa(batch.qa, self.language.tokenizer, prefix.device)
+                text = tokenize_qa(batch.qa, self.language.tokenizer, prefix.device, max_length=self.qa_max_length)
             output = self.language(prefix, text)
             ego_hidden = output.penultimate[:, prefix.size(1) - 1]
             if self.tasks["distill"]:

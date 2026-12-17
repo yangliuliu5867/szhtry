@@ -1,0 +1,9 @@
+extends: vad_tiny_a100_planA.yaml
+data:
+  version: v1.0-mini
+  drivelm: null
+train:
+  phase2_steps: 4
+  # Two updates allow testing a save after microstep 2 and resume to microstep 4.
+  gradient_accumulation_steps: 2
+  save_every_updates: 1

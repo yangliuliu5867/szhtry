@@ -30,7 +30,13 @@ class DriveLM:
         self.pairs = defaultdict(lambda: defaultdict(list))
         self.seed = seed
         if annotation:
-            scenes = json.loads(Path(annotation).read_text(encoding="utf-8"))
+            try:
+                scenes = json.loads(Path(annotation).read_text(encoding="utf-8"))
+            except FileNotFoundError as exc:
+                raise FileNotFoundError(
+                    f"DriveLM annotations are missing at {annotation}. "
+                    "Provide the annotation file or set data.drivelm to null to use fallback QA."
+                ) from exc
             for scene in scenes.values():
                 for sample, frame in scene["key_frames"].items():
                     for category in CATEGORIES:

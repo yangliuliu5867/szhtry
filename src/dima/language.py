@@ -17,12 +17,22 @@ class TextBatch:
     labels: Tensor
 
 
-def tokenize_qa(pairs, tokenizer, device):
+def tokenize_qa(pairs, tokenizer, device, *, max_length=512):
     """Right-pad teacher forcing sequences and supervise only answer + EOS."""
+    if type(max_length) is not int or max_length < 3:
+        raise ValueError("QA max_length must allow BOS, an answer token and EOS")
+    budget = max_length - 2
     ids, labels = [], []
     for question, answer in pairs:
-        prompt = [tokenizer.bos_token_id, *tokenizer.encode(question, add_special_tokens=False)]
-        reply = [*tokenizer.encode(answer, add_special_tokens=False), tokenizer.eos_token_id]
+        question_ids = tokenizer.encode(question, add_special_tokens=False)
+        answer_ids = tokenizer.encode(answer, add_special_tokens=False)
+        if len(question_ids) + len(answer_ids) > budget:
+            # Reserve answer space when the question would consume the entire text budget.
+            answer_reserve = min(len(answer_ids), (budget + 1) // 2)
+            question_ids = question_ids[:budget - answer_reserve]
+            answer_ids = answer_ids[:budget - len(question_ids)]
+        prompt = [tokenizer.bos_token_id, *question_ids]
+        reply = [*answer_ids, tokenizer.eos_token_id]
         ids.append(torch.tensor(prompt + reply))
         labels.append(torch.tensor([-100] * len(prompt) + reply))
     ragged_valid = [torch.ones_like(row, dtype=torch.bool) for row in ids]

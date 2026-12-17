@@ -1,0 +1,24 @@
+extends: vad_tiny_4090.yaml
+vision:
+  vad_repo: third_party/VAD
+teacher:
+  qlora:
+    enabled: false
+data:
+  root: data/nuscenes
+  version: v1.0-trainval
+  # Use null for an explicit behavior-QA-only run. A configured path must exist.
+  drivelm: data/drivelm/v1_0_train_nus.json
+train:
+  phase1_checkpoint: weights/VAD_tiny_stage_2.pth
+  trust_vad_checkpoint: true
+  batch_size: 2
+  precision: bf16
+  gradient_accumulation_steps: 4
+  gradient_checkpointing: false
+  phase2_steps: null
+  phase2_epochs: 30
+  num_workers: 4
+  pin_memory: true
+  save_every_updates: 250
+  keep_last_checkpoints: 5
